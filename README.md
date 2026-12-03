@@ -1,115 +1,128 @@
-# session-handoff
+# session-handoff + session-resume
 
-A Claude Code skill that produces a structured, **chat-only** end-of-session
-summary, so you can `/clear` and have a fresh agent pick up exactly where the
-last one stopped.
+Two paired skills for Claude (Claude Code, the Claude apps, or any agent that reads
+`SKILL.md` files) that let you end a long conversation and pick the same work up in a
+fresh one without losing anything, and without trusting stale notes.
 
-The audience is a future instance of the agent, not a stakeholder. It's a context
-artifact, not a status report — terse and concrete, all paths absolute, shell IDs
+- **`session-handoff`** runs at the end. It prints a fixed-structure handoff in chat for
+  you to paste into the next session, makes sure every file the next session needs is
+  actually reachable, and then (optionally) proposes the one or two durable decisions
+  worth saving to your knowledge store. Nothing is saved without your yes.
+- **`session-resume`** runs at the start. You paste the handoff, and instead of trusting
+  it, it checks every claim against live sources, tells you what moved since it was
+  written, and then stops so you decide what happens next.
+
+The handoff is written for a future instance of the agent, not for a stakeholder. It is
+a context artifact, not a status report: terse, concrete, absolute paths and dates, ids
 included, no retrospective, no hype.
-
-Run it when you're **mid-task with a full context window**.
-
-> Its sibling, [`session-end`](https://github.com/Bgfoxx/session-end), is for the
-> other moment: the work is actually done and the durable knowledge should be
-> written to disk. That one writes files; this one writes nothing. They're
-> independent — install either or both.
 
 ---
 
 ## Install
 
-```sh
-git clone https://github.com/Bgfoxx/session-handoff.git ~/.claude/skills/session-handoff
-```
-
-Or, for a single project (commit it to share with your team):
-
-```sh
-mkdir -p .claude/skills
-git clone https://github.com/Bgfoxx/session-handoff.git .claude/skills/session-handoff
-```
-
-Or use the installer, which copies just the skill file and skips the repo
-metadata:
+### Claude Code
 
 ```sh
 git clone https://github.com/Bgfoxx/session-handoff.git && cd session-handoff
-./install.sh              # -> ~/.claude/skills/session-handoff
-./install.sh --project    # -> ./.claude/skills/session-handoff
+./install.sh              # both skills -> ~/.claude/skills/
+./install.sh --project    # both skills -> ./.claude/skills/ (commit to share with your team)
+./install.sh session-handoff   # just one of them
 ```
 
-Start a new Claude Code session and run `/session-handoff` to confirm it
-registered. It also triggers on "hand off", "wrap up session", "summarize before
-I clear", and near-equivalents.
+Start a new Claude Code session and run `/session-handoff` or `/session-resume` to
+confirm they registered.
+
+### Claude apps (web and desktop)
+
+```sh
+./install.sh --zip        # builds dist/session-handoff.zip and dist/session-resume.zip
+```
+
+Upload each zip as a custom skill in the Claude app. Edit the setup block (below) before
+zipping so your uploaded copy is already customized.
+
+> Upgrading from the first version of this repo: `SKILL.md` used to sit at the repo
+> root, so cloning straight into `~/.claude/skills/session-handoff` worked. The skills now
+> live under `skills/`. Use `./install.sh --force` instead.
 
 ---
 
-## What it produces
+## Customize (two minutes)
 
-A fixed-structure summary in chat:
+Each `SKILL.md` opens with a **Your setup** block. It works as-is with every line set to
+"none". Fill in what applies to you:
+
+| Setting | What it is | Example |
+|---|---|---|
+| Knowledge store | Where durable decisions are saved, and the tools to search and write it. With "none", the capture pass is skipped. | Open Brain MCP, a Notion database, a `DECISIONS.md` per repo, Claude Code auto-memory |
+| Current-state store | One live status entry per project, updated in place. Treated as a source that outranks any handoff. | `STATUS.md` in each repo, a pinned Notion page |
+| Capture limits | Rules your store enforces. | "2000 characters max", "tag every entry with the project name" |
+| Startup routine (resume only) | What to load before verifying. | "read `~/notes/standing-instructions.md`" |
+| Standing live sources (resume only) | Checked on every resume, whether the handoff names them or not. | meeting notes since the handoff date, `git status` in each named repo |
+| Style rules | House rules for the output. | "No em dashes", "British spelling" |
+
+Keep the two setup blocks consistent with each other. Deeper knobs are listed under
+**Adaptation points** at the end of each skill.
+
+---
+
+## What the handoff looks like
 
 ```
-# Session Handoff — <what this session was about>
+# Session Handoff: <what this session was about>
 *Written: <absolute timestamp>*
 
+## Attach with this handoff
 ## Where it started
 ## Decisions locked + what shipped
-## Key files for next session
+## Key context for the next session
 ## Running state
-## Verification — how to confirm things still work
+## Re-verify before trusting this
 ## Deferred + open questions
 ## Pick up here
 ```
 
-The structure never varies. Sections with nothing to report say "none" rather
-than disappearing — so the next agent can tell the difference between "nothing is
-running" and "the handoff forgot to check."
+The structure never varies. Sections with nothing to report say "none" rather than
+disappearing, so the next session can tell "nothing is running" apart from "the handoff
+forgot to check". Lines that never apply to your work (dev servers for a non-coder, say)
+can be deleted from the template once, in the skill.
 
-It pulls from plan files, todo state, background shells you started, external
-schedulers, the project's own live trackers, files touched this session, memory
-written, and questions that never got answered. It explicitly does **not** audit
-the filesystem — no `git log`, no `Glob` sweeps. If you didn't touch it this
-session, it doesn't belong in the handoff.
+And the resume report:
 
----
+```
+# Resuming: <title>
+*Handoff written <date>, <N> days ago. Verified against live sources <today>.*
 
-## Details that make it work
-
-A handoff is easy to write badly. These rules are the difference:
-
-- **Background process IDs are load-bearing.** If the session started a dev
-  server with `run_in_background`, its shell ID and kill command must appear —
-  the next agent has no other way to find it.
-- **Absolute paths only.** The next agent may have a different working directory.
-- **Absolute dates only, and the handoff is timestamped.** Every "tomorrow" is
-  converted using the session's `currentDate`, because the next agent may read
-  this days later, when "tomorrow" is silently wrong.
-- **Live trackers outrank the handoff.** A handoff is a frozen snapshot, but the
-  world keeps moving — replies land, crons fire, teammates push. If the project
-  keeps its own state files, they're named in the summary with an explicit note
-  that they win on any conflict.
-- **Cross-repo boundaries are flagged.** Conflating two codebases sends the next
-  agent editing the wrong one.
+## State as handed off
+## What moved since
+## Still true
+## Could not verify
+## Missing files
+## Now open
+## The handoff said to pick up here
+```
 
 ---
 
-## Configuration
+## Why it is built this way
 
-The skill ends with an **"Adaptation points"** section listing every knob and the
-reasoning behind each default. In short:
-
-- **Template sections are fixed on purpose** — that's what makes handoffs
-  comparable and makes omissions visible. Add sections if your work needs them,
-  but add them to the template rather than leaving it to per-session judgment.
-- **Chat-only is load-bearing.** Handoffs written to files go stale and then get
-  read as current state. If you want one archived, paste it yourself rather than
-  loosening the rule.
-- **Point the plan-file bullet** in step 2 at whatever planning system you use,
-  if any.
-- **Verification commands** come from the project's `CLAUDE.md` and package
-  scripts. If your projects share a standard check like `make verify`, name it
-  directly in the template line.
+- **Chat-only handoff.** A handoff saved to a file or a memory store goes stale and then
+  gets read as current state. You paste it by hand; that is the point.
+- **Live sources win.** Replies land, scheduled jobs fire, teammates push. The handoff
+  names its live trackers, and resume re-reads them and says plainly when they disagree.
+- **Reachability check.** The next session often starts with an empty workspace. A bare
+  filename is not a location. Every file the next session needs is either at a confirmed
+  durable path or URL, or sent once more and listed under "Attach with this handoff".
+- **Ids are load-bearing.** Artifact URLs, document ids, scheduled-task ids, background
+  shell ids and absolute paths cannot be rediscovered cheaply, so they always appear.
+- **Absolute dates, timestamped.** "Tomorrow" is silently wrong when the next session
+  reads it three days later.
+- **Gated capture.** Most sessions produce nothing worth remembering. The capture pass
+  holds candidates to a four-part bar (a decision or shipped change, costly to forget,
+  carries its why, not already stored), proposes them, and writes only on your yes.
+  Zero captures is the common, correct outcome.
+- **Resume reports, then stops.** It never starts work off a stale "Pick up here" line,
+  and it never rebuilds a file it cannot find: it asks you for it.
 
 ---
 
